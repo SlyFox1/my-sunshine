@@ -1,0 +1,35 @@
+{
+  "name": "my-sunshine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chlorophyll The Movie: THE GAME",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "balance": "node scripts/balance.ts",
+    "sync": "npm run build && cap sync",
+    "ios": "npm run sync && cap open ios",
+    "android": "npm run sync && cap open android"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/haptics": "^9.0.0",
+    "@capacitor/ios": "^9.2.1",
+    "@capacitor/preferences": "^9.0.3",
+    "@fontsource-variable/baloo-2": "^5.3.1",
+    "@fontsource-variable/figtree": "^5.3.1"
+  }
+}

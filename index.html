@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>%TITLE%</title>
+<meta name="claude:search" content="%TITLE%, a turn-based strategy board game about growing flowers on a stepped garden while the sun moves and shadows swing. Two to four players take turns on one screen or play against the computer. It shows an illustrated terrace garden under a sky that changes from dawn to dusk.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2b1b3d">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+</head>
+<body>
+<main id="app">
+  <section id="stage" aria-label="Garden">
+    <div id="players"></div>
+    <svg id="board"></svg>
+    <div id="hours" role="group" aria-label="Look at the shadows at each hour"></div>
+  </section>
+  <section id="panel"></section>
+</main>
+<dialog id="help" aria-labelledby="help-title"></dialog>
+<div id="say" role="status" aria-live="polite"></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
