@@ -34,6 +34,7 @@ Needs Node 24.
 | `src/art.ts`, `src/poster.ts` | All artwork, drawn as SVG |
 | `src/sound.ts` | All sound and music, synthesised |
 | `src/device.ts` | The only code that talks to phone features |
+| `src/tutorial.ts` | The guided first game: its text, steps and the rival's fixed moves |
 | `src/main.ts` | Screens and input |
 | `ios/`, `android/` | App wrappers. Run `npm run sync` after changing `src/`. |
 

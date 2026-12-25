@@ -65,6 +65,8 @@ export interface View {
   /** Show where the person whose turn it is could plant. */
   hints: boolean;
   floats: boolean;
+  /** Tile the tutorial points at. */
+  glow: number | null;
 }
 
 export function describeTile(g: Game, i: number, shaded: boolean): string {
@@ -113,6 +115,11 @@ export function drawBoard(g: Game, v: View): string {
     const y = y0 + Math.floor(w.at / SIZE) * D - (tiles[w.at].level + (v.flat ? 0 : g.plants[w.at]?.height ?? 0)) * E - 8;
     return n ? `<g transform="translate(${x} ${y})" aria-hidden="true"><g class="float"><circle r="21" fill="${w.petals ? '#ff8fc0' : '#fff3a0'}" stroke="${INK}" stroke-width="2.5"/><text class="tall" text-anchor="middle" y="8">+${n}</text></g></g>` : '';
   }).join('');
+  if (v.glow !== null) {
+    const x = v.glow % SIZE * W, y = y0 + Math.floor(v.glow / SIZE) * D - tiles[v.glow].level * E;
+    const tip = y + (g.plants[v.glow] ? D / 2 - 14 - g.plants[v.glow]!.height * E : D / 2 - 6);
+    out += `<g class="point" aria-hidden="true"><rect class="pulse" x="${x + 3}" y="${y + 3}" width="${W - 6}" height="${D - 6}" rx="10"/><g transform="translate(${x + 50} ${tip})"><path class="arrow" d="M0 0L-24-28H-10V-58H10V-28H24Z"/></g></g>`;
+  }
   return out;
 }
 

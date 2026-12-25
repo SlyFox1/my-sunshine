@@ -12,6 +12,7 @@ import {
 import { POSTER_BOX, poster } from './poster.ts';
 import { cue, music, setHour, settings } from './sound.ts';
 import { FULL_TITLE } from './title.ts';
+import { LESSONS, LESSON_GARDEN, RIVAL_MOVES, fits } from './tutorial.ts';
 
 type Seat = 'person' | Level;
 type SeatChoice = Seat | 'none';
@@ -26,6 +27,10 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const wait = (ms: number) => new Promise(r => setTimeout(r, calm.matches ? Math.min(ms, 350) : ms));
 
 let session: Session | null = null;
+/** The tutorial, while it runs. `parked` is the player's own game, to give back after. */
+let lesson: { step: number; rival: Action[]; parked: Session | null } | null = null;
+/** Has this player finished or skipped the tutorial? */
+let taught = false;
 let onTitle = true;
 /** Hour being looked at, when it is not the current one. */
 let peek: number | null = null;
@@ -33,7 +38,7 @@ let harvested: { game: Game; hour: number } | null = null;
 /** Raised whenever a game starts or is left, so an old computer turn stops. */
 let run = 0;
 let busy = false;
-const view: View = { hour: 1, flat: false, selected: null, focus: 24, fresh: null, hints: false, floats: false };
+const view: View = { hour: 1, flat: false, selected: null, focus: 24, fresh: null, hints: false, floats: false, glow: null };
 let setup = { garden: 'steps', days: 3, seats: ['person', 'normal', 'none', 'none'] as SeatChoice[] };
 
 const SUN = '<svg class="ico" viewBox="-12 -12 24 24" aria-hidden="true"><circle r="5.5" fill="#ffd23f"/><path d="M0-11V-8M0 8V11M-11 0H-8M8 0H11M-7.8-7.8-5.7-5.700M5.7 5.7 7.8 7.800M-7.8 7.8-5.7 5.700M5.7-5.7 7.8-7.8" stroke="#ffd23f" stroke-width="2.6" stroke-linecap="round"/></svg>';
@@ -46,11 +51,14 @@ const nameOf = (i: number) => {
   const people = session!.seats.filter(s => s === 'person').length;
   return session!.seats[i] === 'person' && people === 1 ? 'You' : FLOWERS[i];
 };
+/** What the tutorial is waiting for, once it is the player's move. */
+const want = () => lesson && mine() ? LESSONS[lesson.step].want : null;
 const say = (t: string) => { $('say').textContent = t; };
 
 const BOARD_BOX = '-14 -178 728 730';
 function drawTitle() {
   app.classList.add('title');
+  app.classList.remove('lesson');
   board.setAttribute('viewBox', POSTER_BOX);
   board.setAttribute('role', 'img');
   board.setAttribute('aria-label', `Movie poster: ${FULL_TITLE}`);
@@ -65,18 +73,22 @@ function draw() {
   const now = harvested?.hour ?? hourOf(g);
   view.hour = peek ?? now;
   view.floats = !!harvested;
-  view.hints = mine();
+  const w = want();
+  view.hints = lesson ? w?.type === 'sow' && w.at === undefined : mine();
+  view.glow = w && 'at' in w && w.at !== undefined && view.selected !== w.at ? w.at : null;
+  if (view.glow !== null) view.focus = view.glow;
   const sky = SKIES[view.hour];
   for (const k of ['top', 'low', 'near'] as const) app.style.setProperty(`--${k}`, sky[k]);
   app.classList.remove('title');
+  app.classList.toggle('lesson', !!lesson);
   board.setAttribute('viewBox', BOARD_BOX);
   board.setAttribute('role', 'grid');
   board.setAttribute('aria-label', 'Garden board. Use the arrow keys to move between tiles.');
   const focused = document.activeElement?.id;
-  board.innerHTML = drawBoard(g, view);
+  board.innerHTML = drawBoard(g, lesson ? { ...view, flat: false } : view);
   setHour(view.hour);
   drawPlayers(g); drawHours(g, now);
-  drawPanel(g);
+  if (lesson) drawLesson(g); else drawPanel(g);
   view.fresh = null;
   if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
 }
@@ -98,10 +110,11 @@ function drawSetup() {
     `<label><input type="radio" id="${name}-${value}" name="${name}" value="${value}"${on ? ' checked' : ''}><span>${label}</span></label>`;
   panel.innerHTML = `<h1 class="hidden">${FULL_TITLE}</h1><p class="lead">Grow tall, bloom at the right moment, and keep your flowers out of everyone’s shadow.</p>
     ${saved ? '<button id="resume" class="main">Continue your game</button>' : ''}
+    ${taught ? '' : `<button id="learn" class="${saved ? '' : 'main'}">New here? Learn by playing</button>`}
     <form id="setup"><fieldset><legend>Garden</legend><div class="picks">${GARDENS.map(x => pick('garden', x.id, x.name, x.id === setup.garden)).join('')}</div></fieldset>
     <fieldset><legend>Length</legend><div class="picks">${[[2, '2 days'], [3, '3 days'], [4, '4 days']].map(([d, l]) => pick('days', d, l as string, d === setup.days)).join('')}</div></fieldset>
     <fieldset><legend>Players</legend>${setup.seats.map((s, i) => `<label class="seat" for="seat-${i}">${badge(i)}<span>${FLOWERS[i]}</span><select id="seat-${i}">${(['person', 'easy', 'normal', 'hard', ...(i > 1 ? ['none'] : [])] as SeatChoice[]).map(v => opt(v, s)).join('')}</select></label>`).join('')}</fieldset>
-    <div class="row"><button id="start" class="${saved ? '' : 'main'}">${saved ? 'Start a new game' : 'Start game'}</button><button type="button" id="rules">How to play</button></div></form>`;
+    <div class="row"><button id="start" class="${saved || !taught ? '' : 'main'}">${saved ? 'Start a new game' : 'Start game'}</button>${taught ? '<button type="button" id="learn">Tutorial</button>' : ''}<button type="button" id="rules">How to play</button></div></form>`;
 }
 
 function forecast(g: Game, at: number, height: number) {
@@ -132,6 +145,29 @@ function tilePanel(g: Game, at: number): string {
       ${button(g, { type: 'clear', at }, 'Dig up', 'Frees the tile, no refund')}</div>` : ''}`;
 }
 
+function drawLesson(g: Game) {
+  const { step } = lesson!, l = LESSONS[step], w = want();
+  const top = `<div class="steps" role="img" aria-label="Step ${step + 1} of ${LESSONS.length}">${LESSONS.map((_, i) => `<i class="${i <= step ? 'on' : ''}"></i>`).join('')}</div>`;
+  if (!w) {
+    panel.innerHTML = `${top}<div class="turn">${badge(harvested ? 0 : 1)}<div><h2>${harvested ? 'The sun shines' : `${FLOWERS[1]}’s turn`}</h2><p>${harvested ? 'Plants in the sun gather light. Flowers in the sun earn petals.' : 'Watch what your rival does.'}</p></div></div>
+      <div class="tools"><button id="leave">Skip tutorial</button></div>`;
+    return;
+  }
+  const at = view.selected, plays = w.type === 'sow' || w.type === 'grow' || w.type === 'bloom';
+  const picked = plays && at !== null;
+  const act = picked ? `<div class="acts">${w.type === 'sow' ? button(g, { type: 'sow', at }, 'Plant seedling', 'Gathers 1 light when sunny')
+    : w.type === 'grow' ? button(g, { type: 'grow', at }, `Grow to ${g.plants[at]!.height + 1}`, `Then gathers ${g.plants[at]!.height + 1} light`)
+      : button(g, { type: 'bloom', at }, 'Bloom', 'Turns this plant into a flower')}</div>` : '';
+  const ask = picked ? l.then : l.ask;
+  panel.innerHTML = `${top}<h2>${l.title}</h2>${picked && l.strip ? '' : `<p class="coach">${l.text}</p>`}${ask ? `<p class="ask">${ask}</p>` : ''}
+    ${picked && l.strip ? forecast(g, at, g.plants[at]!.height) : ''}${act}
+    ${w.type === 'next' ? '<button id="next" class="main">Next</button>' : ''}${w.type === 'end' ? '<button id="end" class="main">End turn</button>' : ''}
+    ${w.type === 'done' ? `<div class="row"><button id="finish" class="main">${lesson!.parked && lesson!.parked.game.phase !== 'over' ? 'Back to your game' : 'Play an easy game'}</button><button id="leave">Menu</button></div>`
+      : '<div class="tools"><button id="leave">Skip tutorial</button></div>'}`;
+  // Point at the control to press, when it is not on the board.
+  document.getElementById(w.type === 'peek' ? `hour-${w.hour}` : w.type === 'end' ? 'end' : picked ? `do-${w.type}` : '')?.classList.add('glow');
+}
+
 function drawPanel(g: Game) {
   const { seats, undo } = session!, over = g.phase === 'over' && !harvested;
   const tools = `<div class="tools"><button id="flat" aria-pressed="${view.flat}">Top view</button><button id="sound" aria-pressed="${settings.sound}">Sound</button><button id="music" aria-pressed="${settings.music}">Music</button><button id="rules">How to play</button><button id="leave">Menu</button></div>`;
@@ -154,18 +190,20 @@ function drawPanel(g: Game) {
     ${left ? `<div class="row go"><button id="undo" ${mine() && undo.length ? '' : 'disabled'}>Undo</button><button id="end" class="main" ${mine() ? '' : 'disabled'}>End turn</button></div>` : ''}${tools}`;
 }
 
-const keep = () => { if (session) save('session', session); };
+const keep = () => { if (session && !lesson) save('session', session); };
 
 async function act(a: Action) {
   const s = session!, id = run, before = s.game;
-  if (problem(before, a)) return;
+  const person = s.seats[before.turn] === 'person';
+  if (problem(before, a) || lesson && person && !fits(LESSONS[lesson.step].want, a)) return;
   const after = apply(before, a);
   s.game = after;
   s.undo = a.type === 'end' || before.phase === 'plant' ? [] : [...s.undo, before];
   view.fresh = a.type === 'end' ? null : a.at;
   peek = null;
   buzz(a.type === 'bloom');
-  if (a.type === 'end' || before.phase === 'plant' || s.seats[before.turn] !== 'person') view.selected = null;
+  if (a.type === 'end' || before.phase === 'plant' || !person || lesson) view.selected = null;
+  if (lesson && person) lesson.step++;
   const sunset = a.type === 'end' && (after.time !== before.time || after.phase === 'over');
   keep();
   if (sunset) {
@@ -187,13 +225,48 @@ async function computer() {
   const id = run;
   if (!session || busy || session.game.phase === 'over' || onTitle) return;
   const seat = session.seats[session.game.turn];
+  if (lesson) {
+    if (seat === 'person') return coach();
+    await wait(800);
+    const move = lesson?.rival[0];
+    if (id !== run || !move) return;
+    lesson!.rival.shift();
+    return void act(move);
+  }
   if (seat === 'person') { say(`${nameOf(session.game.turn)}, your turn. ${HOURS[hourOf(session.game)].name}.`); return; }
   await wait(session.game.step === 0 ? 650 : 480);
   if (id !== run) return;
   void act(choose(session.game, seat));
 }
 
-function open(s: Session) {
+/** Reads the current lesson out for screen readers. */
+function coach() {
+  const l = LESSONS[lesson!.step];
+  say(`${l.title}. ${l.text} ${l.ask ?? ''}`);
+}
+function nextLesson() {
+  lesson!.step++;
+  peek = null; view.selected = null;
+  draw(); coach();
+}
+function learn() {
+  const parked = lesson ? lesson.parked : session;
+  if (help.open) help.close();
+  open({ game: newGame(2, LESSON_GARDEN), seats: ['person', 'easy'], undo: [] },
+    { step: 0, rival: [...RIVAL_MOVES], parked });
+  scrollTo(0, 0);
+}
+/** Ends the tutorial, if it is running, and gives the player's own game back. */
+function endLesson() {
+  if (!lesson) return;
+  session = lesson.parked;
+  lesson = null; taught = true;
+  savePrefs();
+}
+
+function open(s: Session, tutorial: typeof lesson = null) {
+  endLesson();
+  lesson = tutorial;
   run++;
   session = s; onTitle = false; busy = false; harvested = null; peek = null; view.selected = null;
   keep(); draw(); void computer();
@@ -203,6 +276,7 @@ function start() {
   open({ game: newGame(all.length, setup.garden, setup.days), seats: all, undo: [] });
 }
 function leave() {
+  endLesson();
   run++;
   onTitle = true; busy = false; harvested = null; peek = null; view.selected = null;
   draw();
@@ -210,10 +284,18 @@ function leave() {
 }
 function peekAt(h: number) {
   peek = h === hourOf(session!.game) ? null : h;
+  const w = want();
+  if (w?.type === 'peek' && w.hour === h) { lesson!.step++; draw(); return coach(); }
   draw();
 }
 function select(at: number) {
   if (onTitle || harvested) return;
+  if (lesson) {
+    // Only the tiles this lesson is about, so nobody gets lost.
+    const w = want();
+    if (w?.type !== 'sow' && w?.type !== 'grow' && w?.type !== 'bloom') return;
+    if (w.at === undefined ? problem(session!.game, { type: 'sow', at }) : at !== w.at) return;
+  }
   view.focus = at;
   view.selected = view.selected === at ? null : at;
   if (view.selected !== null) say(describeTile(session!.game, at, false).replace(/, in sun$/, ''));
@@ -233,6 +315,12 @@ document.addEventListener('click', e => {
     case 'flat': view.flat = !view.flat; savePrefs(); return draw();
     case 'sound': settings.sound = !settings.sound; cue('tap'); savePrefs(); return draw();
     case 'music': music(!settings.music); savePrefs(); return draw();
+    case 'learn': case 'learn2': return learn();
+    case 'next': return nextLesson();
+    case 'finish': {
+      const back = lesson!.parked;
+      return open(back && back.game.phase !== 'over' ? back : { game: newGame(2, LESSON_GARDEN, 2), seats: ['person', 'easy'], undo: [] });
+    }
     case 'rules': return help.showModal();
     case 'shut': return help.close();
     case 'leave': case 'leave2': return leave();
@@ -266,7 +354,7 @@ board.addEventListener('keydown', e => {
   el.setAttribute('tabindex', '0'); (el as unknown as SVGElement).focus();
 });
 
-const savePrefs = () => save('prefs', { setup, flat: view.flat, sound: settings.sound, music: settings.music });
+const savePrefs = () => save('prefs', { setup, flat: view.flat, sound: settings.sound, music: settings.music, taught });
 
 const pic = (o: number, h: number, f: boolean, awake = true) => `<g>${plant(o, h, f, awake, 28)}</g>`;
 help.innerHTML = `<h2 id="help-title">How to play</h2>
@@ -283,7 +371,7 @@ help.innerHTML = `<h2 id="help-title">How to play</h2>
   <li><b>Dig up</b> one of your own plants to free its tile.</li></ul>
   <h3>Shadows</h3><p>Shadows start at the top of a plant or terrace and get lower with every tile: by 1 at dawn and dusk, by 2 in the morning and afternoon, and by 3 at noon. A plant is shaded when the shadow is at least as high as its own top. Standing on a higher terrace counts toward height. Your own plants can shade each other.</p>
   <h3>Good to know</h3><p>Flowers on rich brown soil earn 1 extra petal each sunny hour. Tap an hour to see where its shadows will fall. When the game ends, every ${LIGHT_PER_PETAL} spare light becomes 1 petal.</p>
-  <button id="shut" class="main">Got it</button>`;
+  <div class="row"><button id="learn2">Play the tutorial</button><button id="shut" class="main">Got it</button></div>`;
 
 onBack(() => {
   if (help.open) { help.close(); return true; }
@@ -293,9 +381,9 @@ onBack(() => {
 
 const [oldSession, prefs] = await Promise.all([
   load<Session>('session'),
-  load<{ setup: typeof setup; flat: boolean; sound: boolean; music: boolean }>('prefs'),
+  load<{ setup: typeof setup; flat: boolean; sound: boolean; music: boolean; taught?: boolean }>('prefs'),
 ]);
-if (prefs) { setup = prefs.setup; view.flat = prefs.flat; settings.sound = prefs.sound; settings.music = prefs.music; }
+if (prefs) { setup = prefs.setup; view.flat = prefs.flat; settings.sound = prefs.sound; settings.music = prefs.music; taught = !!prefs.taught; }
 if (oldSession?.game?.version === 1) session = oldSession;
 draw();
 // Browsers allow music only after the first tap.
