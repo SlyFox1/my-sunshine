@@ -9,7 +9,7 @@ permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   web:
     runs-on: ubuntu-latest
@@ -22,6 +22,20 @@ jobs:
       - run: npm run build
       - uses: actions/upload-artifact@v7
         with: { name: website, path: dist }
+      - uses: actions/upload-pages-artifact@v5
+        if: github.ref == 'refs/heads/main'
+        with: { path: dist }
+  # Publishes the website once the tests pass. Needs a public repository with
+  # Settings > Pages > Source set to "GitHub Actions".
+  website:
+    needs: web
+    if: github.ref == 'refs/heads/main' && !github.event.repository.private
+    runs-on: ubuntu-latest
+    permissions: { pages: write, id-token: write }
+    environment: { name: github-pages, url: '${{ steps.deploy.outputs.page_url }}' }
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
   android:
     runs-on: ubuntu-latest
     steps:

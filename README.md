@@ -8,6 +8,12 @@ and Android apps, using TypeScript, Vite and Capacitor.
 The title is a working title. Change it in `src/title.ts`, then update the app
 names in `ios/App/App/Info.plist` and `android/app/src/main/res/values/strings.xml`.
 
+## Play it
+
+https://slyfox1.github.io/my-sunshine/
+
+Every change to `main` that passes the tests updates the website.
+
 ## Run it
 
 Needs Node 24.
